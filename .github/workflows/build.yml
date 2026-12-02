@@ -1,0 +1,84 @@
+name: Build Maden Cagi Mod
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ZIP_NAME: madencagi_fabric_1_20_6.zip
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip madencagi zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f "$ZIP_NAME" ]; then
+            echo "HATA: $ZIP_NAME repo kökünde bulunamadı. Mevcut zip'ler:"
+            ls -la *.zip || true
+            exit 1
+          fi
+          echo "Using zip: $ZIP_NAME"
+          rm -rf _project && mkdir _project
+          unzip -q -o "$ZIP_NAME" -d _project
+          GRADLE_FILE="$(find _project -maxdepth 3 -name build.gradle | head -n 1)"
+          echo "PROJECT_DIR=$(dirname "$GRADLE_FILE")" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+
+      - name: Build jar
+        working-directory: ${{ env.PROJECT_DIR }}
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle build --no-daemon --console=plain 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+
+      - name: SADECE HATALAR
+        if: failure()
+        shell: bash
+        run: |
+          echo "=============== SADECE HATALAR ==============="
+          grep -E 'error:|e: |What went wrong|Execution failed|Could not' build.log | head -n 40 || true
+          echo "=============================================="
+          {
+            echo '### SADECE HATALAR'
+            echo '```'
+            grep -E 'error:|e: |What went wrong|Execution failed|Could not' build.log | head -n 40 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload full log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+
+      - name: Collect jar
+        if: success()
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp "$PROJECT_DIR"/build/libs/*.jar dist/
+          rm -f dist/*-sources.jar dist/*-dev.jar
+
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: madencagi-jar
+          path: dist/*.jar
+          if-no-files-found: error
